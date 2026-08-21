@@ -1,0 +1,502 @@
+-- Services
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+-- Global Variables
+local currentSpeed = 16
+local currentJump = 16
+local noclip = false
+local aimbotEnabled = false
+local noAimAlly = false
+local aimPartName = "Head" -- "Head" hoặc "UpperTorso"
+local fovEnabled = false
+local fovRadius = 150
+local espEnabled = false
+
+local noclipConn, aimConn, heartbeatConn
+
+-- FOV Circle Drawing
+local fovCircle = Drawing.new("Circle")
+fovCircle.Thickness = 2
+fovCircle.NumSides = 60
+fovCircle.Radius = fovRadius
+fovCircle.Filled = false
+fovCircle.Visible = false
+fovCircle.Color = Color3.fromRGB(255, 255, 255)
+
+-- Canvas Helper
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "Universal_Hub_V1"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+-- Helper Function: UI Creation
+local function createUI(class, props, radius, strokeColor)
+    local inst = Instance.new(class)
+    for k, v in pairs(props or {}) do inst[k] = v end
+    if radius then
+        local c = Instance.new("UICorner", inst)
+        c.CornerRadius = UDim.new(0, radius)
+    end
+    if strokeColor then
+        local s = Instance.new("UIStroke", inst)
+        s.Color = strokeColor
+        s.Thickness = 2
+        s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    end
+    return inst
+end
+
+-- 1. BẢNG XÁC MINH CON NGƯỜI (CAPTCHA)
+local captchaFrame = createUI("Frame", {
+    Size = UDim2.new(0, 300, 0, 150),
+    Position = UDim2.new(0.5, -150, 0.5, -75),
+    BackgroundColor3 = Color3.fromRGB(25, 25, 25),
+    Active = true, Draggable = true, Parent = screenGui
+}, 10)
+
+createUI("TextLabel", {
+    Size = UDim2.new(1, -20, 0, 40), Position = UDim2.new(0, 10, 0, 15),
+    BackgroundTransparency = 1, Text = "Kiểm tra xem bạn phải con người không",
+    TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold,
+    TextSize = 16, TextWrapped = true, Parent = captchaFrame
+})
+
+local checkBtn = createUI("TextButton", {
+    Size = UDim2.new(0, 30, 0, 30), Position = UDim2.new(0.5, -15, 0, 75),
+    BackgroundColor3 = Color3.fromRGB(50, 50, 50), Text = "", Parent = captchaFrame
+}, 6)
+
+local checkSpinner = createUI("Frame", {
+    Size = UDim2.new(0, 20, 0, 20), Position = UDim2.new(0.5, -10, 0.5, -10),
+    BackgroundColor3 = Color3.fromRGB(0, 170, 255), Visible = false, Parent = checkBtn
+}, 10)
+
+local checkMark = createUI("TextLabel", {
+    Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "✓",
+    TextColor3 = Color3.fromRGB(0, 255, 100), Font = Enum.Font.SourceSansBold,
+    TextSize = 22, Visible = false, Parent = checkBtn
+})
+
+-- 2. BẢNG NHẬP KEY
+local keyFrame = createUI("Frame", {
+    Size = UDim2.new(0, 300, 0, 160), Position = UDim2.new(0.5, -150, 0.5, -80),
+    BackgroundColor3 = Color3.fromRGB(25, 25, 25), Visible = false,
+    Active = true, Draggable = true, Parent = screenGui
+}, 10)
+
+createUI("TextLabel", {
+    Size = UDim2.new(1, 0, 0, 30), Position = UDim2.new(0, 0, 0, 20),
+    BackgroundTransparency = 1, Text = "Nhập key vào di ccbm",
+    TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold,
+    TextSize = 16, Parent = keyFrame
+})
+
+local keyInput = createUI("TextBox", {
+    Size = UDim2.new(0, 200, 0, 40), Position = UDim2.new(0.5, -100, 0, 70),
+    BackgroundColor3 = Color3.fromRGB(40, 40, 40), Text = "", PlaceholderText = "Nhập KEY tại đây...",
+    TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSans, TextSize = 16, Parent = keyFrame
+}, 6)
+
+-- 3. BẢNG LOADING (VIỀN CẦU VỒNG)
+local loadFrame = createUI("Frame", {
+    Size = UDim2.new(0, 280, 0, 120), Position = UDim2.new(0.5, -140, 0.5, -60),
+    BackgroundColor3 = Color3.fromRGB(20, 20, 20), Visible = false, Parent = screenGui
+}, 10, Color3.fromRGB(255, 0, 0))
+
+createUI("TextLabel", {
+    Size = UDim2.new(1, 0, 0, 30), Position = UDim2.new(0, 0, 0, 15),
+    BackgroundTransparency = 1, Text = "LOADING...", TextColor3 = Color3.fromRGB(255, 255, 255),
+    Font = Enum.Font.SourceSansBold, TextSize = 18, Parent = loadFrame
+})
+
+local loadBg = createUI("Frame", {
+    Size = UDim2.new(0, 220, 0, 16), Position = UDim2.new(0.5, -110, 0, 55),
+    BackgroundColor3 = Color3.fromRGB(40, 40, 40), Parent = loadFrame
+}, 8)
+
+local loadFill = createUI("Frame", {
+    Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = Color3.fromRGB(0, 255, 150), Parent = loadBg
+}, 8)
+
+local loadPercent = createUI("TextLabel", {
+    Size = UDim2.new(1, 0, 0, 20), Position = UDim2.new(0, 0, 0, 80),
+    BackgroundTransparency = 1, Text = "0%", TextColor3 = Color3.fromRGB(200, 200, 200),
+    Font = Enum.Font.SourceSans, TextSize = 14, Parent = loadFrame
+})
+
+-- 4. NÚT KÍCH HOẠT HÌNH TRÒN (NÚT AIM VIỀN XANH DƯƠNG)
+local openBtn = createUI("TextButton", {
+    Size = UDim2.new(0, 60, 0, 60), Position = UDim2.new(0, 20, 0.5, -30),
+    BackgroundColor3 = Color3.fromRGB(25, 25, 25), Text = "aim", TextColor3 = Color3.fromRGB(255, 0, 0),
+    Font = Enum.Font.SourceSansBold, TextSize = 20, Visible = false, Active = true, Draggable = true, Parent = screenGui
+}, 30, Color3.fromRGB(0, 150, 255))
+
+-- 5. MENU CHÍNH (MAIN FRAME)
+local DEFAULT_MAIN_POS = UDim2.new(0.5, -220, 0.5, -140)
+local mainFrame = createUI("Frame", {
+    Size = UDim2.new(0, 440, 0, 280), Position = DEFAULT_MAIN_POS,
+    BackgroundColor3 = Color3.fromRGB(20, 20, 20), Visible = false, Active = true, Draggable = true, Parent = screenGui
+}, 12, Color3.fromRGB(255, 0, 0))
+
+local closeX = createUI("TextButton", {
+    Size = UDim2.new(0, 25, 0, 25), Position = UDim2.new(1, -30, 0, 5),
+    BackgroundColor3 = Color3.fromRGB(200, 0, 0), Text = "X", TextColor3 = Color3.fromRGB(255, 255, 255),
+    Font = Enum.Font.SourceSansBold, TextSize = 14, Parent = mainFrame
+}, 5)
+
+createUI("TextLabel", {
+    Size = UDim2.new(1, 0, 0, 30), Position = UDim2.new(0, 0, 0, 5),
+    BackgroundTransparency = 1, Text = "all games", TextColor3 = Color3.fromRGB(255, 50, 50),
+    Font = Enum.Font.SourceSansBold, TextSize = 14, Parent = mainFrame
+})
+
+-- Sidebar Left Tabs
+local sidebar = createUI("Frame", {
+    Size = UDim2.new(0, 140, 1, -45), Position = UDim2.new(0, 5, 0, 40),
+    BackgroundTransparency = 1, Parent = mainFrame
+})
+
+local listNav = Instance.new("UIListLayout", sidebar)
+listNav.Padding = UDim.new(0, 5)
+
+local function createTabBtn(text)
+    return createUI("TextButton", {
+        Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = Color3.fromRGB(35, 35, 35),
+        Text = text, TextColor3 = Color3.fromRGB(200, 200, 200), Font = Enum.Font.SourceSansBold, TextSize = 12, Parent = sidebar
+    }, 6)
+end
+
+local tabAimbot = createTabBtn("Aimbot")
+local tabEsp = createTabBtn("ESP")
+local tabNoclip = createTabBtn("Noclip")
+local tabSpeedJump = createTabBtn("Speed & Jump")
+
+-- Pages Container
+local pagesFrame = createUI("Frame", {
+    Size = UDim2.new(1, -160, 1, -45), Position = UDim2.new(0, 150, 0, 40),
+    BackgroundTransparency = 1, Parent = mainFrame
+})
+
+local function createPage()
+    return createUI("Frame", {
+        Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Visible = false, Parent = pagesFrame
+    })
+end
+
+local pageAimbot, pageEsp, pageNoclip, pageSpeed = createPage(), createPage(), createPage(), createPage()
+
+-- Tab Switcher Logic
+local tabs = {
+    {tabAimbot, pageAimbot},
+    {tabEsp, pageEsp},
+    {tabNoclip, pageNoclip},
+    {tabSpeedJump, pageSpeed}
+}
+
+local function switchTab(activeBtn, activePage)
+    for _, t in ipairs(tabs) do
+        t[1].BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+        t[1].TextColor3 = Color3.fromRGB(200, 200, 200)
+        t[2].Visible = false
+    end
+    activeBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    activeBtn.TextColor3 = Color3.fromRGB(0, 0, 0)
+    activePage.Visible = true
+end
+
+tabAimbot.MouseButton1Click:Connect(function() switchTab(tabAimbot, pageAimbot) end)
+tabEsp.MouseButton1Click:Connect(function() switchTab(tabEsp, pageEsp) end)
+tabNoclip.MouseButton1Click:Connect(function() switchTab(tabNoclip, pageNoclip) end)
+tabSpeedJump.MouseButton1Click:Connect(function() switchTab(tabSpeedJump, pageSpeed) end)
+switchTab(tabAimbot, pageAimbot)
+
+-- PAGE 1: AIMBOT CONTROLS
+local aimToggle = createUI("TextButton", {
+    Size = UDim2.new(0, 120, 0, 30), Position = UDim2.new(0, 0, 0, 0),
+    BackgroundColor3 = Color3.fromRGB(50, 50, 50), Text = "Aimbot: OFF",
+    TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 12, Parent = pageAimbot
+}, 6)
+
+local fovToggle = createUI("TextButton", {
+    Size = UDim2.new(0, 120, 0, 30), Position = UDim2.new(0, 130, 0, 0),
+    BackgroundColor3 = Color3.fromRGB(50, 50, 50), Text = "Vòng Tròn FOV: OFF",
+    TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 12, Parent = pageAimbot
+}, 6)
+
+local noAllyBtn = createUI("TextButton", {
+    Size = UDim2.new(1, -10, 0, 30), Position = UDim2.new(0, 0, 0, 40),
+    BackgroundColor3 = Color3.fromRGB(50, 50, 50), Text = "No Aim Ally: OFF",
+    TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 12, Parent = pageAimbot
+}, 6)
+
+local aimTorsoBtn = createUI("TextButton", {
+    Size = UDim2.new(1, -10, 0, 30), Position = UDim2.new(0, 0, 0, 80),
+    BackgroundColor3 = Color3.fromRGB(50, 50, 50), Text = "Aim Torso",
+    TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 12, Parent = pageAimbot
+}, 6)
+
+local aimHeadBtn = createUI("TextButton", {
+    Size = UDim2.new(1, -10, 0, 30), Position = UDim2.new(0, 0, 0, 120),
+    BackgroundColor3 = Color3.fromRGB(50, 50, 50), Text = "Aim Head (Mặc định)",
+    TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 12, Parent = pageAimbot
+}, 6)
+
+aimToggle.MouseButton1Click:Connect(function()
+    aimbotEnabled = not aimbotEnabled
+    aimToggle.Text = "Aimbot: " .. (aimbotEnabled and "ON" or "OFF")
+    aimToggle.BackgroundColor3 = aimbotEnabled and Color3.fromRGB(0, 200, 100) or Color3.fromRGB(50, 50, 50)
+end)
+
+fovToggle.MouseButton1Click:Connect(function()
+    fovEnabled = not fovEnabled
+    fovCircle.Visible = fovEnabled
+    fovToggle.Text = "Vòng Tròn FOV: " .. (fovEnabled and "ON" or "OFF")
+    fovToggle.BackgroundColor3 = fovEnabled and Color3.fromRGB(0, 200, 100) or Color3.fromRGB(50, 50, 50)
+end)
+
+noAllyBtn.MouseButton1Click:Connect(function()
+    noAimAlly = not noAimAlly
+    noAllyBtn.Text = "No Aim Ally: " .. (noAimAlly and "ON" or "OFF")
+    noAllyBtn.BackgroundColor3 = noAimAlly and Color3.fromRGB(0, 200, 100) or Color3.fromRGB(50, 50, 50)
+end)
+
+aimTorsoBtn.MouseButton1Click:Connect(function()
+    aimPartName = "UpperTorso"
+    aimTorsoBtn.BackgroundColor3 = Color3.fromRGB(0, 150, 255)
+    aimHeadBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+end)
+
+aimHeadBtn.MouseButton1Click:Connect(function()
+    aimPartName = "Head"
+    aimHeadBtn.BackgroundColor3 = Color3.fromRGB(0, 150, 255)
+    aimTorsoBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+end)
+
+-- PAGE 2: ESP CONTROLS
+local espBtn = createUI("TextButton", {
+    Size = UDim2.new(1, -10, 0, 40), Position = UDim2.new(0, 0, 0, 10),
+    BackgroundColor3 = Color3.fromRGB(50, 50, 50), Text = "ESP Kẻ Địch: OFF",
+    TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 14, Parent = pageEsp
+}, 6)
+
+espBtn.MouseButton1Click:Connect(function()
+    espEnabled = not espEnabled
+    espBtn.Text = "ESP Kẻ Địch: " .. (espEnabled and "ON" or "OFF")
+    espBtn.BackgroundColor3 = espEnabled and Color3.fromRGB(0, 200, 100) or Color3.fromRGB(50, 50, 50)
+end)
+
+-- PAGE 3: NOCLIP CONTROLS
+local ncBtn = createUI("TextButton", {
+    Size = UDim2.new(1, -10, 0, 40), Position = UDim2.new(0, 0, 0, 10),
+    BackgroundColor3 = Color3.fromRGB(50, 50, 50), Text = "Noclip Xuyên Tường: OFF",
+    TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 14, Parent = pageNoclip
+}, 6)
+
+ncBtn.MouseButton1Click:Connect(function()
+    noclip = not noclip
+    ncBtn.Text = "Noclip Xuyên Tường: " .. (noclip and "ON" or "OFF")
+    ncBtn.BackgroundColor3 = noclip and Color3.fromRGB(0, 200, 100) or Color3.fromRGB(50, 50, 50)
+end)
+
+-- PAGE 4: SPEED & JUMP CONTROLS
+createUI("TextLabel", {
+    Size = UDim2.new(1, 0, 0, 20), Position = UDim2.new(0, 0, 0, 5), BackgroundTransparency = 1,
+    Text = "WalkSpeed (16 - 100)", TextColor3 = Color3.fromRGB(255, 255, 255),
+    Font = Enum.Font.SourceSansBold, TextSize = 12, Parent = pageSpeed
+})
+
+local speedTrack = createUI("Frame", {
+    Size = UDim2.new(1, -20, 0, 12), Position = UDim2.new(0, 0, 0, 30),
+    BackgroundColor3 = Color3.fromRGB(40, 40, 40), Parent = pageSpeed
+}, 6)
+
+local speedFill = createUI("Frame", {
+    Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = Color3.fromRGB(0, 255, 150), Parent = speedTrack
+}, 6)
+
+local speedSlider = createUI("TextButton", {
+    Size = UDim2.new(0, 16, 0, 16), Position = UDim2.new(0, -8, 0.5, -8),
+    BackgroundColor3 = Color3.fromRGB(255, 255, 255), Text = "", Parent = speedTrack
+}, 8)
+
+createUI("TextLabel", {
+    Size = UDim2.new(1, 0, 0, 20), Position = UDim2.new(0, 0, 0, 55), BackgroundTransparency = 1,
+    Text = "Jumping Power (Max: 60)", TextColor3 = Color3.fromRGB(255, 255, 255),
+    Font = Enum.Font.SourceSansBold, TextSize = 12, Parent = pageSpeed
+})
+
+local jumpInput = createUI("TextBox", {
+    Size = UDim2.new(1, -20, 0, 35), Position = UDim2.new(0, 0, 0, 80),
+    BackgroundColor3 = Color3.fromRGB(40, 40, 40), Text = "16",
+    TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 14, Parent = pageSpeed
+}, 6)
+
+-- 6. BẢNG XÁC NHẬN ĐÓNG TAB (MODAL DIALOG)
+local confirmFrame = createUI("Frame", {
+    Size = UDim2.new(0, 260, 0, 130), Position = UDim2.new(0.5, -130, 0.5, -65),
+    BackgroundColor3 = Color3.fromRGB(30, 30, 30), Visible = false, Active = true, Parent = screenGui
+}, 10, Color3.fromRGB(255, 255, 255))
+
+createUI("TextLabel", {
+    Size = UDim2.new(1, -20, 0, 50), Position = UDim2.new(0, 10, 0, 10),
+    BackgroundTransparency = 1, Text = "Bạn có muốn đóng tab không?",
+    TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold,
+    TextSize = 16, TextWrapped = true, Parent = confirmFrame
+})
+
+local btnNo = createUI("TextButton", {
+    Size = UDim2.new(0, 90, 0, 35), Position = UDim2.new(0, 25, 0, 75),
+    BackgroundColor3 = Color3.fromRGB(80, 80, 80), Text = "Không",
+    TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 14, Parent = confirmFrame
+}, 6)
+
+local btnYes = createUI("TextButton", {
+    Size = UDim2.new(0, 90, 0, 125 - 50), Position = UDim2.new(1, -115, 0, 75),
+    BackgroundColor3 = Color3.fromRGB(200, 50, 50), Text = "Có",
+    TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 14, Parent = confirmFrame
+}, 6)
+
+-- EVENT LOGICS
+checkBtn.MouseButton1Click:Connect(function()
+    checkSpinner.Visible = true
+    task.wait(1.5)
+    checkSpinner.Visible = false
+    checkMark.Visible = true
+    task.wait(0.5)
+    captchaFrame:Destroy()
+    keyFrame.Visible = true
+end)
+
+keyInput:GetPropertyChangedSignal("Text"):Connect(function()
+    if keyInput.Text == "TRZ" then
+        keyInput.TextEditable = false
+        task.wait(2)
+        keyFrame:Destroy()
+        loadFrame.Visible = true
+        
+        -- Load Progress Bar Animation (0% -> 100% in 2s)
+        local startTime = tick()
+        while tick() - startTime < 2 do
+            local alpha = (tick() - startTime) / 2
+            loadFill.Size = UDim2.new(alpha, 0, 1, 0)
+            loadPercent.Text = math.floor(alpha * 100) .. "%"
+            task.wait()
+        end
+        loadFill.Size = UDim2.new(1, 0, 1, 0)
+        loadPercent.Text = "100%"
+        task.wait(0.2)
+        
+        loadFrame:Destroy()
+        openBtn.Visible = true
+    end
+end)
+
+openBtn.MouseButton1Click:Connect(function()
+    mainFrame.Visible = not mainFrame.Visible
+    if mainFrame.Visible then
+        mainFrame.Position = DEFAULT_MAIN_POS
+    end
+end)
+
+closeX.MouseButton1Click:Connect(function()
+    confirmFrame.Visible = true
+end)
+
+btnNo.MouseButton1Click:Connect(function()
+    confirmFrame.Visible = false
+end)
+
+btnYes.MouseButton1Click:Connect(function()
+    if fovCircle then fovCircle:Remove() end
+    screenGui:Destroy()
+end)
+
+-- Speed Slider Mechanics
+local draggingSpeed = false
+speedSlider.InputBegan:Connect(function(inp)
+    if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then draggingSpeed = true end
+end)
+UserInputService.InputEnded:Connect(function(inp)
+    if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then draggingSpeed = false end
+end)
+UserInputService.InputChanged:Connect(function(inp)
+    if draggingSpeed and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+        local pct = math.clamp((inp.Position.X - speedTrack.AbsolutePosition.X) / speedTrack.AbsoluteSize.X, 0, 1)
+        speedSlider.Position = UDim2.new(pct, -8, 0.5, -8)
+        speedFill.Size = UDim2.new(pct, 0, 1, 0)
+        currentSpeed = math.floor(16 + (pct * (100 - 16)))
+    end
+end)
+
+jumpInput.FocusLost:Connect(function()
+    local val = tonumber(jumpInput.Text)
+    if val then
+        currentJump = math.clamp(val, 0, 60)
+    else
+        currentJump = 16
+    end
+    jumpInput.Text = tostring(currentJump)
+end)
+
+-- RAINBOW ANIMATION & CORE ENGINE LOOP
+local hue = 0
+RunService.RenderStepped:Connect(function(dt)
+    -- Rainbow Colors
+    hue = (hue + dt * 0.3) % 1
+    local rainbowColor = Color3.fromHSV(hue, 1, 1)
+    
+    if openBtn:FindFirstChildOfClass("TextLabel") then openBtn.TextLabel.TextColor3 = rainbowColor end
+    openBtn.TextColor3 = rainbowColor
+    
+    if mainFrame:FindFirstChildOfClass("UIStroke") then mainFrame.UIStroke.Color = rainbowColor end
+    if loadFrame:FindFirstChildOfClass("UIStroke") then loadFrame.UIStroke.Color = rainbowColor end
+
+    -- FOV Circle Position Alignment
+    fovCircle.Position = UserInputService:GetMouseLocation()
+
+    -- Character Speed & Jump Power Lock (Anti-Reset on Death)
+    local char = LocalPlayer.Character
+    if char and char:FindFirstChildOfClass("Humanoid") then
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        hum.WalkSpeed = currentSpeed
+        hum.UseJumpPower = true
+        hum.JumpPower = currentJump
+    end
+
+    -- Noclip Execution
+    if noclip and char then
+        for _, part in pairs(char:GetDescendants()) do
+            if part:IsA("BasePart") then part.CanCollide = false end
+        end
+    end
+
+    -- ESP System Execution
+    if char then
+        for _, plr in pairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+                local pChar = plr.Character
+                local highlight = pChar:FindFirstChild("ESP_Highlight")
+                if espEnabled then
+                    if not highlight then
+                        highlight = Instance.new("Highlight", pChar)
+                        highlight.Name = "ESP_Highlight"
+                    end
+                    local isAlly = LocalPlayer.Team and plr.Team and LocalPlayer.Team == plr.Team
+                    highlight.FillColor = isAlly and Color3.fromRGB(0, 150, 255) or Color3.fromRGB(255, 0, 0)
+                    highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+                elseif highlight then
+                    highlight:Destroy()
+                end
+            end
+        end
+    end
+
+    -- Aimbot System Execution
+    if aimbotEnabled and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+        local closestTarget = nil
+        local shortestDist = fovEnabled and fovRadius or math.huge
+        local mousePos = UserInputService:GetMouseLocat
